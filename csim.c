@@ -58,8 +58,55 @@ static void usage(const char *prog)
  */
 static void access_cache(uint64_t addr)
 {
-    (void)addr;
-    (void)tick;
+    /* Set index is the s bits just above the b block-offset bits; the tag is
+       everything above them. s == 0 gives a single set, and s + b == 64
+       leaves no tag bits, so both shifts are guarded instead of done blindly. */
+    size_t set = 0;
+    uint64_t tag = 0;
+    line_t *lines;
+    int i;
+    int victim = -1;
+
+    if (s > 0)
+        set = (size_t)(addr >> b) & ((((size_t)1) << s) - 1);
+    if (s + b < 64)
+        tag = addr >> (s + b);
+
+    lines = cache + set * (size_t)E;
+
+    /* Hit: refresh the line's LRU stamp. */
+    for (i = 0; i < E; i++) {
+        if (lines[i].valid && lines[i].tag == tag) {
+            lines[i].last_used = ++tick;
+            hits++;
+            if (verbose)
+                fputs(" hit", stdout);
+            return;
+        }
+    }
+
+    /* Miss: take an invalid line if there is one, else evict the LRU line. */
+    misses++;
+    if (verbose)
+        fputs(" miss", stdout);
+    for (i = 0; i < E; i++) {
+        if (!lines[i].valid) {
+            victim = i;
+            break;
+        }
+    }
+    if (victim < 0) {
+        victim = 0;
+        for (i = 1; i < E; i++)
+            if (lines[i].last_used < lines[victim].last_used)
+                victim = i;
+        evictions++;
+        if (verbose)
+            fputs(" eviction", stdout);
+    }
+    lines[victim].valid = 1;
+    lines[victim].tag = tag;
+    lines[victim].last_used = ++tick;
 }
 
 /* replay - run every data access in the trace through the cache */
